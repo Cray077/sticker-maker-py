@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from PIL import Image
 
 from sticker_maker.core.image_ops import normalize_to_canvas
+from sticker_maker.core.webp_codec import encode_animated_webp_bytes, encode_static_webp_bytes
 from sticker_maker.models.validation import (
     MAX_ANIMATED_STICKER_BYTES,
     MAX_ANIMATION_DURATION_MS,
@@ -41,15 +41,7 @@ class CompressionReport:
 
 
 def _encode_static_webp(img: Image.Image, quality: int, method: int = 4) -> bytes:
-    buf = io.BytesIO()
-    img.save(
-        buf,
-        format="WEBP",
-        lossless=False,
-        quality=quality,
-        method=method,
-    )
-    return buf.getvalue()
+    return encode_static_webp_bytes(img, quality=quality, method=method)
 
 
 def _simplify_for_size(
@@ -214,20 +206,7 @@ def _encode_animated_webp(
     durations_ms: Sequence[int],
     quality: int,
 ) -> bytes:
-    buf = io.BytesIO()
-    frames[0].save(
-        buf,
-        format="WEBP",
-        save_all=True,
-        append_images=list(frames[1:]),
-        duration=list(durations_ms),
-        loop=0,
-        lossless=False,
-        quality=quality,
-        method=4,
-        minimize_size=True,
-    )
-    return buf.getvalue()
+    return encode_animated_webp_bytes(frames, durations_ms, quality=quality)
 
 
 def compress_animated_webp(

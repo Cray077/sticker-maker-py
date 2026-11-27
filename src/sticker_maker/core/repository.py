@@ -161,6 +161,64 @@ class PackRepository:
         self.save_pack(pack, bump_version=True)
         return target
 
+    def update_pack_metadata(
+        self,
+        pack_id: str,
+        *,
+        name: str | None = None,
+        publisher: str | None = None,
+    ) -> StickerPack:
+        pack = self.get_pack(pack_id)
+        if pack is None:
+            raise KeyError(f"Unknown pack: {pack_id!r}")
+        if name is not None:
+            cleaned = name.strip()
+            if not cleaned:
+                raise ValueError("Pack name cannot be empty")
+            pack.name = cleaned
+        if publisher is not None:
+            cleaned_pub = publisher.strip()
+            if not cleaned_pub:
+                raise ValueError("Pack publisher cannot be empty")
+            pack.publisher = cleaned_pub
+        return self.save_pack(pack, bump_version=True)
+
+    def update_sticker_emojis(
+        self,
+        pack_id: str,
+        sticker_id: str,
+        emojis: list[str],
+    ) -> StickerItem:
+        pack = self.get_pack(pack_id)
+        if pack is None:
+            raise KeyError(f"Unknown pack: {pack_id!r}")
+        cleaned = [e.strip() for e in emojis if e.strip()][:3]
+        if not cleaned:
+            raise ValueError("Sticker must have between 1 and 3 emojis")
+        for item in pack.stickers:
+            if item.id == sticker_id:
+                item.emojis = cleaned
+                self.save_pack(pack, bump_version=True)
+                return item
+        raise KeyError(f"Sticker {sticker_id!r} not found in pack {pack_id!r}")
+
+    def remove_sticker(self, pack_id: str, sticker_id: str) -> bool:
+        pack = self.get_pack(pack_id)
+        if pack is None:
+            raise KeyError(f"Unknown pack: {pack_id!r}")
+        target_item = next((s for s in pack.stickers if s.id == sticker_id), None)
+        if target_item is None:
+            return False
+
+        pack.stickers = [s for s in pack.stickers if s.id != sticker_id]
+        self.save_pack(pack, bump_version=True)
+
+        img_path = self.asset_path(pack_id, target_item.image_file)
+        img_path.unlink(missing_ok=True)
+        if target_item.audio_file:
+            (self.pack_dir(pack_id) / target_item.audio_file).unlink(missing_ok=True)
+        return True
+
     def delete_pack(self, pack_id: str) -> bool:
         self._assert_safe_pack_id(pack_id)
         packs = self.list_packs()

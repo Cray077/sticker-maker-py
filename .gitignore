@@ -10,18 +10,22 @@ build/
 .pytest_cache/
 .ruff_cache/
 
-# Buildozer / Android
-.buildozer/
-bin/
+# Android / Gradle
+.gradle/
+app/build/
+local.properties
 *.apk
 *.aab
+*.jks
+*.keystore
 
 # Local app data & downloaded ML models
 .local_data/
 *.onnx
 
-# OS / IDE
+# IDE / OS
+.idea/
+*.iml
 .DS_Store
 Thumbs.db
 .vscode/
-.idea/

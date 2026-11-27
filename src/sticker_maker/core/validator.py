@@ -7,7 +7,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, features
 
 from sticker_maker.models.pack import PACK_ID_PATTERN, StickerPack
 from sticker_maker.models.validation import (
@@ -44,13 +44,13 @@ class WebPInfo:
 
 
 def inspect_webp(data: bytes) -> WebPInfo:
-    """Inspect a WebP byte buffer by parsing RIFF/WEBP chunks and Pillow headers."""
+    """Inspect a WebP byte buffer purely via RIFF chunks (works without Pillow _webp)."""
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
         raise ValueError("Input is not a valid RIFF/WEBP file")
 
     has_anim_flag = False
     has_alpha_flag = False
-    vp8x_size: tuple[int, int] | None = None
+    parsed_size: tuple[int, int] | None = None
     frame_durations: list[int] = []
 
     offset = 12
@@ -69,7 +69,19 @@ def inspect_webp(data: bytes) -> WebPInfo:
             has_alpha_flag = bool(flags & 0x10)
             w = int.from_bytes(data[payload_start + 4 : payload_start + 7], "little") + 1
             h = int.from_bytes(data[payload_start + 7 : payload_start + 10], "little") + 1
-            vp8x_size = (w, h)
+            parsed_size = (w, h)
+        elif fourcc == b"VP8 " and chunk_size >= 10 and parsed_size is None:
+            if data[payload_start + 3 : payload_start + 6] == b"\x9d\x01\x2a":
+                w = struct.unpack_from("<H", data, payload_start + 6)[0] & 0x3FFF
+                h = struct.unpack_from("<H", data, payload_start + 8)[0] & 0x3FFF
+                parsed_size = (w, h)
+        elif fourcc == b"VP8L" and chunk_size >= 5 and parsed_size is None:
+            if data[payload_start] == 0x2F:
+                bits = struct.unpack_from("<I", data, payload_start + 1)[0]
+                w = (bits & 0x3FFF) + 1
+                h = ((bits >> 14) & 0x3FFF) + 1
+                has_alpha_flag = has_alpha_flag or bool((bits >> 28) & 1)
+                parsed_size = (w, h)
         elif fourcc == b"ANMF" and chunk_size >= 16:
             dur = int.from_bytes(data[payload_start + 12 : payload_start + 15], "little")
             frame_durations.append(dur)
@@ -79,13 +91,19 @@ def inspect_webp(data: bytes) -> WebPInfo:
         # RIFF chunks are padded to even byte boundaries
         offset = payload_end + (chunk_size & 1)
 
-    with Image.open(io.BytesIO(data)) as img:
-        if img.format != "WEBP":
-            raise ValueError(f"Expected WEBP format, got {img.format!r}")
-        width, height = vp8x_size or img.size
-        has_alpha = has_alpha_flag or ("A" in img.getbands())
-        n_frames = getattr(img, "n_frames", 1)
+    n_frames = len(frame_durations) if frame_durations else 1
+    if features.check("webp"):
+        with Image.open(io.BytesIO(data)) as img:
+            if img.format != "WEBP":
+                raise ValueError(f"Expected WEBP format, got {img.format!r}")
+            parsed_size = parsed_size or img.size
+            has_alpha_flag = has_alpha_flag or ("A" in img.getbands())
+            n_frames = getattr(img, "n_frames", n_frames)
 
+    if parsed_size is None:
+        raise ValueError("Unable to parse WebP dimensions from RIFF chunks")
+
+    width, height = parsed_size
     is_animated = bool(has_anim_flag or len(frame_durations) > 1 or n_frames > 1)
     if is_animated and not frame_durations:
         frame_durations = [0] * max(n_frames, 1)
@@ -95,7 +113,7 @@ def inspect_webp(data: bytes) -> WebPInfo:
         height=height,
         byte_size=len(data),
         is_animated=is_animated,
-        has_alpha=has_alpha,
+        has_alpha=has_alpha_flag,
         frame_count=len(frame_durations) if frame_durations else 1,
         frame_durations_ms=tuple(frame_durations),
     )
@@ -286,6 +304,8 @@ class StickerValidator:
 
     @staticmethod
     def _is_first_frame_blank(data: bytes) -> bool:
+        if not features.check("webp"):
+            return False
         try:
             with Image.open(io.BytesIO(data)) as img:
                 img.seek(0)

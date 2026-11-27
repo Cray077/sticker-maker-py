@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Used for downloading compact u2netp.onnx (~4.7 MB) cutout model on first launch -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 11+ package visibility for WhatsApp & WhatsApp Business -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
+    <application
+        android:name=".StickerMakerApplication"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.StickerMaker">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".PackDetailActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".StickerEditorActivity"
+            android:exported="false" />
+
+        <!-- Dynamic WhatsApp Sticker ContentProvider backed by filesDir/packs.json -->
+        <provider
+            android:name="com.stickermaker.app.StickerContentProvider"
+            android:authorities="com.stickermaker.app.stickercontentprovider"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
+
+        <!-- FileProvider for sharing Sound Sticker MP4 videos (Option A) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.stickermaker.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

@@ -11,6 +11,7 @@ from sticker_maker.core.compressor import compress_animated_webp, compress_stati
 from sticker_maker.core.image_ops import generate_tray_icon
 from sticker_maker.core.repository import PackRepository
 from sticker_maker.core.validator import StickerValidator, inspect_webp
+from sticker_maker.core.webp_codec import encode_static_webp_bytes, mux_animated_webp
 from sticker_maker.models.validation import MAX_STATIC_STICKER_BYTES
 
 
@@ -139,3 +140,28 @@ def test_validate_tray_icon_and_pack_rules(tmp_path: Path):
     res_emojis = validator.validate_pack(loaded, repo.pack_dir(loaded.identifier))
     assert not res_emojis.is_valid
     assert any(e.code == "INVALID_EMOJI_COUNT" for e in res_emojis.errors)
+
+
+def test_pure_python_animated_webp_muxer_produces_valid_decodable_webp():
+    f0 = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    ImageDraw.Draw(f0).ellipse((100, 100, 412, 412), fill=(240, 80, 80, 255))
+    f1 = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    ImageDraw.Draw(f1).ellipse((140, 140, 372, 372), fill=(80, 140, 240, 255))
+
+    w0 = encode_static_webp_bytes(f0, quality=80)
+    w1 = encode_static_webp_bytes(f1, quality=80)
+    muxed = mux_animated_webp([w0, w1], [120, 180], size=(512, 512))
+
+    info = inspect_webp(muxed)
+    assert info.is_animated is True
+    assert (info.width, info.height) == (512, 512)
+    assert info.frame_count == 2
+    assert info.frame_durations_ms == (120, 180)
+    assert StickerValidator().validate_sticker_bytes(muxed, expect_animated=True).is_valid
+
+    # Verify Pillow itself decodes both muxed frames cleanly
+    with Image.open(io.BytesIO(muxed)) as decoded:
+        assert decoded.format == "WEBP"
+        assert getattr(decoded, "n_frames", 1) == 2
+        assert decoded.size == (512, 512)
+

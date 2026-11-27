@@ -1,41 +1,41 @@
-# WhatsApp Sticker Maker (Python + Kivy)
+# WhatsApp Sticker Maker (Python + Chaquopy Android)
 
-Android-first mobile app for creating static and animated WhatsApp sticker packs, plus **Sound Stickers** (Option A: MP4 video export with sound; Option C: in-app soundboard preview), built with Python, Kivy, and Buildozer.
+Android app for creating static and animated WhatsApp sticker packs (and Sound Stickers: Option A MP4 export + Option C in-app soundboard), with a **pure-Python processing core** (`src/sticker_maker/`) embedded inside a **native Android Gradle + Chaquopy 17.2** shell so you can build the `.apk` **directly from Windows PowerShell** (no WSL or Linux required).
 
 - **Android Package ID:** `com.stickermaker.app`
 - **WhatsApp ContentProvider Authority:** `com.stickermaker.app.stickercontentprovider`
 - **Cutout Model Delivery:** `u2netp.onnx` (~4.7 MB) downloaded on first launch into `<app_files_dir>/models/`
 
-## Windows Development Setup
+## Build the Android APK Directly on Windows PowerShell
 
-Core pipelines, spec validation, pack storage, and the Kivy UI run natively on Windows:
+Prerequisites: **JDK 17**, **Android SDK (API 35)**, and **Python 3.12** (already configured in `.venv`).
 
 ```powershell
-# Using uv (recommended)
-uv venv --python 3.12
-uv pip install --python .venv\Scripts\python.exe -e ".[ui,dev]"
+cd C:\Users\BSW\projects\sticker-maker
 
-# Run tests and linter
-.venv\Scripts\pytest.exe -v
-.venv\Scripts\ruff.exe check src tests main.py
-
-# Launch the Phase 0 Kivy desktop simulator
-.venv\Scripts\python.exe main.py
+# Build the debug APK natively on Windows
+.\gradlew.bat assembleDebug
 ```
 
-## Building the Android APK from Windows
+Output APK:
+`app\build\outputs\apk\debug\app-debug.apk`
 
-Buildozer / `python-for-android` requires a Linux toolchain and cannot run natively on Windows. You have two clean options:
+Install onto a connected Android phone (USB debugging enabled):
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
+```
 
-1. **GitHub Actions (zero local Linux setup):** Push to GitHub and trigger `.github/workflows/android-debug.yml` (`workflow_dispatch`) to download the built `.apk` artifact.
-2. **WSL2 (Ubuntu) locally:** Install Ubuntu via `wsl --install -d Ubuntu`, install Buildozer inside WSL2, and run `buildozer -v android debug` from the repo directory.
+## Run Python Unit & Contract Tests on Windows
+
+```powershell
+.venv\Scripts\pytest.exe -v
+.venv\Scripts\ruff.exe check src tests
+```
 
 ## Project Structure
 
-- `main.py` — Buildozer / Kivy entrypoint
-- `src/sticker_maker/models/` — Pack, sticker, and spec constants
-- `src/sticker_maker/core/` — Atomic `PackRepository`, binary WebP/PNG `StickerValidator`, static/animated WebP compression pipeline, and `ModelManager`
-- `src/sticker_maker/backends/` — Desktop and Android (Pyjnius) adapters
-- `src/sticker_maker/ui/` — Kivy screens (Phase 0 spike UI -> full MVP editor)
-- `android_src/` — Java `StickerContentProvider`, manifest `<provider>` / `<queries>` config, and `FileProvider` paths
-- `tests/` — Automated unit and contract test suite
+- `src/sticker_maker/models/` — Pack, sticker, and WhatsApp spec constants
+- `src/sticker_maker/core/` — Atomic `PackRepository`, RIFF/WebP `StickerValidator`, adaptive static/animated WebP compressor, `StickerPipeline`, and first-launch `ModelManager`
+- `src/sticker_maker/android_api.py` — JSON facade invoked by Kotlin via Chaquopy
+- `app/` — Native Android Gradle module (`MainActivity.kt`, `WhatsAppHelper.kt`, `StickerContentProvider.java`, `AndroidManifest.xml`)
+- `tests/` — Automated Python unit, pipeline, Chaquopy API, and Android manifest/ContentProvider contract tests

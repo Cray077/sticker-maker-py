@@ -1,18 +1,18 @@
-"""Tests for PackRepository, Android ContentProvider contract, p4a hook, and ModelManager."""
+"""Tests for PackRepository, Android contract, Chaquopy android_api, and ModelManager."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import io
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from sticker_maker.backends.desktop import DesktopWhatsAppBridge
+from sticker_maker import android_api
 from sticker_maker.core.compressor import compress_static_webp
 from sticker_maker.core.model_manager import ModelManager
 from sticker_maker.core.pipeline import StickerPipeline
@@ -25,15 +25,6 @@ from sticker_maker.models.validation import (
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
-
-
-def _load_p4a_hook():
-    hook_path = REPO_ROOT / "android_src" / "p4a_hook.py"
-    spec = importlib.util.spec_from_file_location("p4a_hook", hook_path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_repository_atomic_versioning_and_uniformity(tmp_path: Path):
@@ -66,7 +57,9 @@ def test_packs_json_matches_java_content_provider_contract(tmp_path: Path):
 
     java_path = (
         REPO_ROOT
-        / "android_src"
+        / "app"
+        / "src"
+        / "main"
         / "java"
         / "com"
         / "stickermaker"
@@ -79,7 +72,6 @@ def test_packs_json_matches_java_content_provider_contract(tmp_path: Path):
     assert f"package {ANDROID_PACKAGE_ID};" in java_src
     assert f'"{CONTENT_PROVIDER_AUTHORITY}"' in java_src
 
-    # Every JSON key Java reads exists in Python's serialized packs.json
     expected_pack_keys = (
         "identifier",
         "name",
@@ -105,27 +97,13 @@ def test_packs_json_matches_java_content_provider_contract(tmp_path: Path):
         assert f'"{skey}"' in java_src, f"Java provider does not reference sticker key: {skey}"
 
 
-def test_p4a_hook_patches_manifest_idempotently(tmp_path: Path):
-    hook = _load_p4a_hook()
-    dist_dir = tmp_path / "dist"
-    manifest_path = dist_dir / "src" / "main" / "AndroidManifest.xml"
-    manifest_path.parent.mkdir(parents=True)
-    manifest_path.write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\n'
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-        'package="com.stickermaker.app">\n'
-        '    <application android:label="Sticker Maker" />\n'
-        "</manifest>\n",
-        encoding="utf-8",
-    )
+def test_android_manifest_declares_whatsapp_provider_and_queries():
+    manifest_path = REPO_ROOT / "app" / "src" / "main" / "AndroidManifest.xml"
+    file_paths_xml = REPO_ROOT / "app" / "src" / "main" / "res" / "xml" / "file_paths.xml"
 
-    assert hook.patch_android_manifest(manifest_path, package_id=ANDROID_PACKAGE_ID) is True
-    # Second call must be a no-op (idempotent)
-    assert hook.patch_android_manifest(manifest_path, package_id=ANDROID_PACKAGE_ID) is False
-
-    copied_xml = hook.install_android_resources(dist_dir, REPO_ROOT)
-    assert copied_xml.is_file()
-    assert "exports/" in copied_xml.read_text(encoding="utf-8")
+    assert manifest_path.is_file()
+    assert file_paths_xml.is_file()
+    assert "exports/" in file_paths_xml.read_text(encoding="utf-8")
 
     root = ET.parse(manifest_path).getroot()
     queries = root.find("queries")
@@ -146,6 +124,45 @@ def test_p4a_hook_patches_manifest_idempotently(tmp_path: Path):
     assert fp_provider.get(f"{{{ANDROID_NS}}}authorities") == FILE_PROVIDER_AUTHORITY
     assert fp_provider.get(f"{{{ANDROID_NS}}}exported") == "false"
     assert fp_provider.get(f"{{{ANDROID_NS}}}grantUriPermissions") == "true"
+
+
+def test_android_api_chaquopy_end_to_end(tmp_path: Path):
+    base = str(tmp_path)
+
+    # Create a custom static pack and import 3 PNG photos
+    created = json.loads(android_api.create_pack_json(base, "Weekend Vibes", "Me", False))
+    assert created["ok"] is True
+    pack_id = created["pack"]["identifier"]
+    assert created["pack"]["is_valid"] is False  # needs 3 stickers
+
+    for idx, color in enumerate(((255, 90, 90, 255), (90, 200, 120, 255), (90, 140, 255, 255))):
+        img = Image.new("RGBA", (320, 320), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse((30, 30, 290, 290), fill=color)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        res = json.loads(
+            android_api.add_media_to_pack_json(
+                base,
+                pack_id,
+                buf.getvalue(),
+                is_gif=False,
+                caption=f"#{idx + 1}",
+                outline_px=8,
+                emojis_csv="🔥,😎",
+            )
+        )
+        assert res["ok"] is True, res
+
+    listed = json.loads(android_api.list_packs_json(base))
+    assert listed["ok"] is True
+    assert listed["packs"][0]["sticker_count"] == 3
+    assert listed["packs"][0]["is_valid"] is True
+
+    # Sample animated pack via android_api
+    sample = json.loads(android_api.generate_sample_pack_json(base, animated=True))
+    assert sample["ok"] is True
+    assert sample["pack"]["animated"] is True
+    assert sample["pack"]["is_valid"] is True
 
 
 def test_model_manager_first_launch_download_and_checksum(tmp_path: Path):
@@ -184,7 +201,6 @@ def test_model_manager_first_launch_download_and_checksum(tmp_path: Path):
     assert status.byte_size == len(payload)
     assert progress_events and progress_events[-1] == (len(payload), len(payload))
 
-    # Mismatched checksum cleans up partial file
     bad_mgr = ModelManager(
         tmp_path / "models_bad",
         url="https://example.invalid/u2netp.onnx",
@@ -195,17 +211,3 @@ def test_model_manager_first_launch_download_and_checksum(tmp_path: Path):
     assert bad_status.available is False
     assert "checksum" in (bad_status.error or "").lower()
     assert not bad_mgr.model_path.exists()
-
-
-def test_desktop_whatsapp_bridge_records_intent(tmp_path: Path):
-    repo = PackRepository(tmp_path)
-    pack, _ = StickerPipeline().generate_sample_static_pack(repo)
-
-    bridge = DesktopWhatsAppBridge()
-    assert bridge.is_pack_whitelisted(pack.identifier) is False
-
-    res = bridge.add_pack_to_whatsapp(pack)
-    assert res.ok is True
-    assert res.simulated is True
-    assert bridge.is_pack_whitelisted(pack.identifier) is True
-    assert bridge.sent_intents[0]["sticker_pack_authority"] == CONTENT_PROVIDER_AUTHORITY

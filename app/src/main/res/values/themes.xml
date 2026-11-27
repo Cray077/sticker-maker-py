@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.StickerMaker" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#2ECC71</item>
+        <item name="colorSecondary">#3498DB</item>
+    </style>
+</resources>

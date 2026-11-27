@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sticker-maker"
 version = "0.1.0"
-description = "Python + Kivy WhatsApp Sticker Maker with Sound Sticker (MP4 + Soundboard) support"
+description = "WhatsApp Sticker Maker (Python Core + Android Gradle/Chaquopy native Windows build)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,9 +13,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ui = [
-    "kivy>=2.3.0",
-]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.6.0",
